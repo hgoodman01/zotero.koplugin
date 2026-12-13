@@ -2,6 +2,7 @@ local Blitbuffer = require("ffi/blitbuffer")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
+local DocSettings = require("docsettings")
 local Device = require("device")
 local Dispatcher = require("dispatcher")  -- luacheck:ignore
 local FrameContainer = require("ui/widget/container/framecontainer")
@@ -57,6 +58,37 @@ local function notify(text, icon, timeout)
         icon = icon or "notice-info",
         timeout = timeout or 3,
     })
+end
+
+-- Reflow: KOReader keeps it per book in the sidecar as kopt_text_wrap
+-- (1 = on) alongside kopt_max_columns. Set on first open only, so a choice
+-- made later in the reader (e.g. reflow off for a scanned book) sticks.
+local function reflowEnabledByDefault()
+    return ZoteroAPI.getSettings():nilOrTrue("reflow_pdfs")
+end
+
+local function getBookReflow(path)
+    local ok, ds = pcall(DocSettings.open, DocSettings, path)
+    if not ok or not ds then return nil end
+    return ds:readSetting("kopt_text_wrap"), ds
+end
+
+local function setBookReflow(path, on)
+    local _v, ds = getBookReflow(path)
+    if not ds then return false end
+    ds:saveSetting("kopt_text_wrap", on and 1 or 0)
+    if on and ds:readSetting("kopt_max_columns") == nil then
+        ds:saveSetting("kopt_max_columns", 2) -- split two-column journal pages
+    end
+    ds:flush()
+    return true
+end
+
+local function applyDefaultReflow(path)
+    if not reflowEnabledByDefault() then return end
+    if not path:lower():match("%.pdf$") then return end
+    local current = getBookReflow(path)
+    if current == nil then setBookReflow(path, true) end
 end
 
 local function lastSyncText()
@@ -329,6 +361,7 @@ end
 
 function ZoteroBrowser:openAttachment(e, att)
     self:fetch(att, function(path)
+        pcall(applyDefaultReflow, path)
         Lib.addRecent(e.key)
         local ReaderUI = require("apps/reader/readerui")
         self.close_callback()
@@ -363,6 +396,19 @@ function ZoteroBrowser:showEntryDetails(key)
                 self:openAttachment(e, a)
             end,
         }}
+        if cached and a.format == "PDF" then
+            local _d, path = ZoteroAPI.getDirAndPath(a.key)
+            local cur = path and getBookReflow(path)
+            local on = (cur == 1) or (cur == nil and reflowEnabledByDefault())
+            table.insert(buttons, {{
+                text = on and _("Reflow: on (tap to turn off)") or _("Reflow: off (tap to turn on)"),
+                callback = function()
+                    UIManager:close(dialog)
+                    setBookReflow(path, not on)
+                    notify(on and _("Reflow off for this book.") or _("Reflow on for this book."))
+                end,
+            }})
+        end
         if cached then
             table.insert(row, {
                 text = _("Remove download"),
@@ -549,6 +595,15 @@ function Plugin:addToMainMenu(menu_items)
                         text = _("Show empty collections"),
                         checked_func = function() return Lib.getShowEmpty() end,
                         callback = function() Lib.toggleShowEmpty() end,
+                    },
+                    {
+                        text = _("Reflow PDFs when first opened"),
+                        help_text = _("Turns on KOReader's reflow (with two-column detection) the first time a Zotero PDF is opened. You can still turn it off for a single book in the reader or by long-pressing the item."),
+                        checked_func = function() return reflowEnabledByDefault() end,
+                        callback = function()
+                            ZoteroAPI.getSettings():flipNilOrTrue("reflow_pdfs")
+                            ZoteroAPI.getSettings():flush()
+                        end,
                     },
                     {
                         text = _("Sync when opened (if already online)"),
