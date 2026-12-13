@@ -8,31 +8,42 @@ This addon for [KOReader](https://github.com/koreader/koreader) allows you to vi
 <div align="center"><img width="600" alt="Screenshot of this plugin displaying a list of papers alongside a search button" src="https://raw.githubusercontent.com/stelzch/screencasts/main/zotero-koplugin-screenshot.png"></div>
 
 ## Features
-* Synchronize via Web API
-* Display collections, navigate to sub-collections
-* Download & open attached PDF and EPUB files
-* Supports WebDAV storage backend
-* Search entries by the title of the publication, name of the first author or DOI.
-* "Zotero Open" and "Zotero Sync" actions for gestures (Gesture manager > General)
-* Turns Wi-Fi on when needed; cached files open offline
+* Browse your Zotero library like a bookshelf: collections and subcollections
+  with item counts, one row per item (title and author), file type, and a ✓ for
+  files already on the device
+* Recently opened, Downloaded, All items and Unfiled views
+* Search across title, all authors, year, tags, publisher, series, DOI, ISBN
+  and collection names (every word must match)
+* Sort by title (natural order, so "LW 2" comes before "LW 10"), author, year
+  or date added
+* Hidden collections: hide a collection (for example a catalogue of physical
+  books) from browsing and search. An item is only hidden when every collection
+  it is in is hidden
+* Long-press an item for details, download for offline, or remove the download
+  (highlights are kept); long-press a collection to download all of it
+* PDF and EPUB, uploaded or saved from the web; WebDAV or Zotero storage
+* Read and highlight with KOReader as usual; highlights live in the usual
+  sidecar next to the downloaded file
+* Remembers where you were, so it works well as a tab in Simple UI or a gesture
+* Syncs quietly when opened if the device is already online (every 6 hours at most)
+* "Zotero Open" and "Zotero Sync" dispatcher actions for gestures and tabs
 
 Downloaded files are kept in `<KOReader data dir>/zotero/storage/<item key>/`
 (on Kobo: `.adds/koreader/zotero/storage`), outside your normal book folders.
 
-### Changes in this fork
-* WebDAV: updated attachments now replace the old copy (unzip -o); the
-  downloaded .zip is deleted after extraction
+### Use it as a Simple UI tab
+Simple UI > Quick Actions > create a custom action, choose the dispatcher
+action "Zotero Open", then put that action in a bottom-bar tab slot.
+
+### Fixes in this fork
+* WebDAV: updated attachments replace the old copy; the .zip is deleted after extraction
+* Files saved from the web (link mode imported_url) open instead of being refused
 * "Check WebDAV connection" no longer reports success on 404, 5xx or no connection
-* Annotation and note items are not stored on the device (smaller items.json)
-* Items emptied from the Zotero trash are removed on the next sync (/deleted endpoint)
-* Network timeouts, so an unreachable server fails instead of hanging
-* Wi-Fi is turned on through KOReader's network manager for sync and downloads
+* Annotation and note items are not stored on the device
+* Items emptied from the Zotero trash are removed on the next sync
+* Network timeouts; Wi-Fi is turned on through KOReader's network manager
+* Search no longer crashes on characters such as ( + [
 * Partial downloads are removed on failure
-* Title bar shows the current collection; cancelling a search no longer
-  costs an extra Back press
-
-
-
 
 ## Installation Guide
 1. Copy the files in this repository to `<KOReader>/plugins/zotero.koplugin`

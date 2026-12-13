@@ -440,6 +440,7 @@ function API.syncAllItems()
     API.setCollections(collections)
 
     API.setLibraryVersion(r)
+    API.settings:saveSetting("last_sync_time", os.time())
     API.settings:flush()
 
     return nil
@@ -502,6 +503,20 @@ function API.isCached(key)
     return local_version ~= nil and local_version >= (item.version or 0) and file_exists(targetPath)
 end
 
+-- Delete the downloaded file but keep KOReader's sidecar (.sdr), so highlights
+-- and reading position come back if the file is downloaded again.
+function API.removeLocalCopy(key)
+    local targetDir, targetPath = API.getDirAndPath(key)
+    if targetDir == nil then return false end
+    os.remove(targetPath)
+    os.remove(targetDir .. "/version")
+    return true
+end
+
+function API.getLastSyncTime()
+    return API.settings:readSetting("last_sync_time")
+end
+
 -- Downloads an attachment file to the correct directory and returns the path.
 -- If the local version is up to date, no network request is made.
 -- Before the download, the download_callback is called.
@@ -524,7 +539,8 @@ function API.downloadAndGetPath(key, download_callback)
         return nil, "Error: this item is a linked attachment. Linked attachments are currently unsupported."
     end
 
-    if item.data.linkMode ~= "imported_file" then
+    -- imported_url = a file saved from the web; stored the same way as an upload
+    if item.data.linkMode ~= "imported_file" and item.data.linkMode ~= "imported_url" then
         return nil, "Error: unsupported link mode '" .. tostring(item.data.linkMode) .. "'."
     end
 
