@@ -10,9 +10,26 @@ This addon for [KOReader](https://github.com/koreader/koreader) allows you to vi
 ## Features
 * Synchronize via Web API
 * Display collections, navigate to sub-collections
-* Download & open attached PDF files
+* Download & open attached PDF and EPUB files
 * Supports WebDAV storage backend
 * Search entries by the title of the publication, name of the first author or DOI.
+* "Zotero Open" and "Zotero Sync" actions for gestures (Gesture manager > General)
+* Turns Wi-Fi on when needed; cached files open offline
+
+Downloaded files are kept in `<KOReader data dir>/zotero/storage/<item key>/`
+(on Kobo: `.adds/koreader/zotero/storage`), outside your normal book folders.
+
+### Changes in this fork
+* WebDAV: updated attachments now replace the old copy (unzip -o); the
+  downloaded .zip is deleted after extraction
+* "Check WebDAV connection" no longer reports success on 404, 5xx or no connection
+* Annotation and note items are not stored on the device (smaller items.json)
+* Items emptied from the Zotero trash are removed on the next sync (/deleted endpoint)
+* Network timeouts, so an unreachable server fails instead of hanging
+* Wi-Fi is turned on through KOReader's network manager for sync and downloads
+* Partial downloads are removed on failure
+* Title bar shows the current collection; cancelling a search no longer
+  costs an extra Back press
 
 
 

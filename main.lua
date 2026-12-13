@@ -16,6 +16,16 @@ local _ = require("gettext")
 local ZoteroAPI = require("zoteroapi")
 local MultiInputDialog = require("ui/widget/multiinputdialog")
 local lfs = require("libs/libkoreader-lfs")
+local NetworkMgr = require("ui/network/manager")
+
+-- Turn Wi-Fi on (or prompt) before network work, the way other KOReader plugins do.
+local function whenOnline(fn)
+    if NetworkMgr and NetworkMgr.runWhenOnline then
+        NetworkMgr:runWhenOnline(fn)
+    else
+        fn()
+    end
+end
 
 
 local DEFAULT_LINES_PER_PAGE = 14
@@ -40,11 +50,11 @@ local ZoteroBrowser = Menu:extend{
 function ZoteroBrowser:init()
     Menu.init(self)
     self.paths = {}
+    self.titles = {}
 end
 
 -- Show search input
 function ZoteroBrowser:onLeftButtonTap()
-    table.insert(self.paths, "search")
     local search_query_dialog
     search_query_dialog = InputDialog:new{
         title = _("Search Zotero titles"),
@@ -65,7 +75,10 @@ function ZoteroBrowser:onLeftButtonTap()
                     is_enter_default = true,
                     callback = function()
                         UIManager:close(search_query_dialog)
-                        self:displaySearchResults(search_query_dialog:getInputText())
+                        local query = search_query_dialog:getInputText()
+                        table.insert(self.paths, "search")
+                        table.insert(self.titles, _("Search: ") .. query)
+                        self:displaySearchResults(query)
                     end,
                 },
             }
@@ -78,6 +91,12 @@ end
 
 function ZoteroBrowser:onReturn()
     table.remove(self.paths, #self.paths)
+    table.remove(self.titles, #self.titles)
+    -- skip over search entries; a stale query is not worth re-running
+    while #self.paths > 0 and (self.paths[#self.paths] == "search" or self.paths[#self.paths] == "root") do
+        table.remove(self.paths, #self.paths)
+        table.remove(self.titles, #self.titles)
+    end
     if #self.paths == 0 then
         self:displayCollection(nil)
     else
@@ -90,9 +109,11 @@ end
 function ZoteroBrowser:onMenuSelect(item)
     if item.collection ~= nil then
         table.insert(self.paths, item.key)
+        table.insert(self.titles, (string.gsub(item.text, "/$", "")))
         self:displayCollection(item.key)
     elseif item.wildcard_collection ~= nil then
         table.insert(self.paths, "root")
+        table.insert(self.titles, _("All Items"))
         self:displaySearchResults("")
     elseif item.is_label ~= nil then
         -- nop
@@ -102,11 +123,15 @@ function ZoteroBrowser:onMenuSelect(item)
             timeout = 5,
             icon = "notice-info",
         }
-        UIManager:scheduleIn(0.05, function()
+        local run = ZoteroAPI.isCached(item.key) and function(fn) fn() end or whenOnline
+        run(function()
+          UIManager:show(self.download_dialog)
+          UIManager:scheduleIn(0.05, function()
             local full_path, e = ZoteroAPI.downloadAndGetPath(item.key)
             if e ~= nil then
+                UIManager:close(self.download_dialog)
                 local b = InfoMessage:new{
-                    text = _("Could not open file.") .. e,
+                    text = _("Could not open file. ") .. e,
                     timeout = 5,
                     icon = "notice-warning"
                 }
@@ -117,8 +142,8 @@ function ZoteroBrowser:onMenuSelect(item)
                 self.close_callback()
                 ReaderUI:showReader(full_path)
             end
+          end)
         end)
-        UIManager:show(self.download_dialog)
     end
 end
 
@@ -154,7 +179,11 @@ function ZoteroBrowser:displayCollection(collection_id)
 end
 
 function ZoteroBrowser:setItems(items)
-    self:switchItemTable("Zotero", items)
+    local title = "Zotero"
+    if self.titles and #self.titles > 0 then
+        title = self.titles[#self.titles]
+    end
+    self:switchItemTable(title, items)
 end
 
 local Plugin = WidgetContainer:new{
@@ -456,6 +485,12 @@ function Plugin:onZoteroSyncAction()
     if not self:checkInitialized() then
         return
     end
+    whenOnline(function()
+    UIManager:show(InfoMessage:new{
+        text = _("Synchronizing Zotero library. This might take some time."),
+        timeout = 3,
+        icon = "notice-info"
+    })
     UIManager:scheduleIn(1, function()
         local e = ZoteroAPI.syncAllItems()
 
@@ -473,13 +508,7 @@ function Plugin:onZoteroSyncAction()
             })
         end
     end)
-
-    UIManager:show(InfoMessage:new{
-        text = _("Synchronizing Zotero library. This might take some time."),
-        timeout = 3,
-        icon = "notice-info"
-    })
-
+    end)
 end
 
 return Plugin

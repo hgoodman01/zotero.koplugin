@@ -7,6 +7,27 @@ local JSON = require("json")
 local lfs = require("libs/libkoreader-lfs")
 local DocSettings = require("docsettings")
 local sha2 = require("ffi/sha2")
+local has_socketutil, socketutil = pcall(require, "socketutil")
+
+-- Bound network calls so an unreachable server (e.g. off the home network)
+-- fails fast instead of hanging the reader. block = per-read seconds, total = whole request.
+local function withTimeout(block, total, fn)
+    if has_socketutil and socketutil and socketutil.set_timeout then
+        socketutil:set_timeout(block, total)
+        local ok, a, b, c = pcall(fn)
+        socketutil:reset_timeout()
+        if not ok then return nil, a end
+        return a, b, c
+    end
+    return fn()
+end
+
+-- Item types that are never opened on the device. Zotero stores every
+-- annotation and note as its own item, so skipping them keeps items.json small.
+local SKIPPED_ITEM_TYPES = {
+    annotation = true,
+    note = true,
+}
 
 -- Functions expect config parameter, a lua table with the following keys:
 -- zotero_dir: Path to a directory where cache files will be stored
@@ -153,19 +174,26 @@ function API.checkWebDAV()
     local pass = API.getWebDAVPassword()
     local headers = API.getWebDAVHeaders()
 
-    local b, c, h = http.request {
-        url = url,
-        method = "PROPFIND",
-        headers = headers
-    }
+    headers["Depth"] = "0"
+    local b, c, h = withTimeout(10, 20, function()
+        return http.request {
+            url = url,
+            method = "PROPFIND",
+            headers = headers
+        }
+    end)
 
     if c == 200 or c == 207 then
         return nil
-    elseif c == 400 or c == 401 then
+    elseif c == 400 or c == 401 or c == 403 then
         return "Reached server, but access forbidden. Check username and password."
+    elseif c == 404 then
+        return "Reached server, but the URL was not found. It should point to the zotero folder."
+    elseif type(c) == "number" then
+        return "Server responded with status code " .. c
+    else
+        return "Could not reach server: " .. tostring(c)
     end
-
-
 end
 
 -- List of zotero items that need to be synced to the server.  Items that are
@@ -250,11 +278,13 @@ end
 
 function API.fetchCollectionSize(collection_url, headers)
     print("Determining size of '" .. collection_url .. "'")
-    local r, c, h = http.request {
-        method = "HEAD",
-        url = collection_url,
-        headers = headers
-    }
+    local r, c, h = withTimeout(15, 30, function()
+        return http.request {
+            method = "HEAD",
+            url = collection_url,
+            headers = headers
+        }
+    end)
 
     local e = API.verifyResponse(r, c)
     if e ~= nil then return nil, e end
@@ -290,17 +320,19 @@ function API.fetchCollectionPaginated(collection_url, headers, callback)
         print("Fetching page ", item_nr, page_url)
 
         local page_data = {}
-        local r, c, h = http.request {
-            method = "GET",
-            url = page_url,
-            headers = headers,
-            sink = ltn12.sink.table(page_data)
-        }
-
-        library_version = h["last-modified-version"]
+        local r, c, h = withTimeout(15, 60, function()
+            return http.request {
+                method = "GET",
+                url = page_url,
+                headers = headers,
+                sink = ltn12.sink.table(page_data)
+            }
+        end)
 
         local e = API.verifyResponse(r, c)
         if e ~= nil then return nil, e end
+
+        library_version = h["last-modified-version"]
 
         local content = table.concat(page_data, "")
         local ok, result = pcall(JSON.decode, content)
@@ -369,6 +401,8 @@ function API.syncAllItems()
             -- Server either sets deleted to true or 1, so we need to check for both
             if item.data ~= nil and (item.data.deleted == 1 or item.data.deleted == true) then
                 items[key] = nil
+            elseif item.data ~= nil and SKIPPED_ITEM_TYPES[item.data.itemType] then
+                items[key] = nil
             else
                 items[key] = item
             end
@@ -393,12 +427,43 @@ function API.syncAllItems()
         end
     end)
     if e ~= nil then return e end
+
+    -- Items and collections emptied from the Zotero trash never show up in the
+    -- queries above, so ask the /deleted endpoint for them.
+    local deleted, de = API.fetchDeleted(user_id, since, headers)
+    if de ~= nil then return de end
+    if deleted ~= nil then
+        for _, k in ipairs(deleted.items or {}) do items[k] = nil end
+        for _, k in ipairs(deleted.collections or {}) do collections[k] = nil end
+        API.setItems(items)
+    end
     API.setCollections(collections)
 
     API.setLibraryVersion(r)
     API.settings:flush()
 
     return nil
+end
+
+function API.fetchDeleted(user_id, since, headers)
+    if tostring(since) == "0" then return nil, nil end -- full sync, nothing to purge
+    local url = ("https://api.zotero.org/users/%s/deleted?since=%s"):format(user_id, since)
+    local body = {}
+    local r, c, h = withTimeout(15, 60, function()
+        return http.request {
+            method = "GET",
+            url = url,
+            headers = headers,
+            sink = ltn12.sink.table(body)
+        }
+    end)
+    local e = API.verifyResponse(r, c)
+    if e ~= nil then return nil, e end
+    local ok, result = pcall(JSON.decode, table.concat(body, ""))
+    if not ok or type(result) ~= "table" then
+        return nil, "Error: failed to parse deleted-items response"
+    end
+    return result, nil
 end
 
 -- If a tag is set, ensure all entries actually have that tag and it has not been removed
@@ -424,6 +489,17 @@ function API.getDirAndPath(attachmentKey)
     local targetPath = targetDir .. "/" .. attachment.data.filename
 
     return targetDir, targetPath
+end
+
+-- True when the attachment is already on the device and matches the synced version,
+-- so it can be opened without turning on Wi-Fi.
+function API.isCached(key)
+    local item = API.getItems()[key]
+    if item == nil or item.data == nil or item.data.filename == nil then return false end
+    local targetDir, targetPath = API.getDirAndPath(key)
+    if targetDir == nil then return false end
+    local local_version = tonumber(file_slurp(targetDir .. "/version"))
+    return local_version ~= nil and local_version >= (item.version or 0) and file_exists(targetPath)
 end
 
 -- Downloads an attachment file to the correct directory and returns the path.
@@ -474,15 +550,22 @@ function API.downloadAndGetPath(key, download_callback)
         local url = "https://api.zotero.org/users/" .. API.getUserID() .. "/items/" .. key .. "/file"
         print("Fetching " .. url)
 
-        local r, c, h = http.request {
-            url = url,
-            headers = API.getHeaders(api_key),
-            redirect = true,
-            sink = ltn12.sink.file(io.open(targetPath, "wb"))
-        }
+        local fh = io.open(targetPath, "wb")
+        if fh == nil then return nil, "Could not write to " .. targetPath end
+        local r, c, h = withTimeout(20, 900, function()
+            return http.request {
+                url = url,
+                headers = API.getHeaders(api_key),
+                redirect = true,
+                sink = ltn12.sink.file(fh)
+            }
+        end)
 
         local e = API.verifyResponse(r, c)
-        if e ~= nil then return nil, e end
+        if e ~= nil then
+            os.remove(targetPath) -- don't leave a partial file behind
+            return nil, e
+        end
     end
 
     local versionFile = io.open(targetDir .. "/version", "w")
@@ -496,36 +579,45 @@ function API.downloadAndGetPath(key, download_callback)
 end
 
 function API.downloadWebDAV(key, targetDir, targetPath)
-    if API.getWebDAVUrl() == nil then
+    if API.getWebDAVUrl() == nil or API.getWebDAVUrl() == "" then
         return nil, "WebDAV url not set"
     end
-    local url = API.getWebDAVUrl() .. "/" .. key .. ".zip"
+    local base = string.gsub(API.getWebDAVUrl(), "/+$", "")
+    local url = base .. "/" .. key .. ".zip"
     local headers = API.getWebDAVHeaders()
     local zipPath = targetDir .. "/" .. key .. ".zip"
-    print("Fetching URL " .. url)
-    local r, c, h = http.request {
-        method = "GET",
-        url = url,
-        headers = headers,
-        redirect = true,
-        sink = ltn12.sink.file(io.open(zipPath, "wb"))
-    }
+    local fh = io.open(zipPath, "wb")
+    if fh == nil then return nil, "Could not write to " .. zipPath end
+    local r, c, h = withTimeout(20, 900, function()
+        return http.request {
+            method = "GET",
+            url = url,
+            headers = headers,
+            redirect = true,
+            sink = ltn12.sink.file(fh)
+        }
+    end)
 
     if c ~= 200 then
-        return nil, "Download failed with status code " .. c
+        os.remove(zipPath)
+        return nil, "Download failed: " .. tostring(c)
     end
 
-    -- Zotero WebDAV storage packs documents inside a zipfile
-    local zip_cmd = "unzip -qq '" .. zipPath .. "' -d '" .. targetDir .. "'"
-    print("Unzipping with " .. zip_cmd)
-    local zip_result = os.execute(zip_cmd)
-    if zip_result then
+    -- Zotero WebDAV storage packs documents inside a zipfile.
+    -- -o overwrites without prompting; without it unzip refuses to replace an
+    -- older copy and the updated attachment never reaches the device.
+    local zip_cmd = "unzip -o -qq '" .. zipPath .. "' -d '" .. targetDir .. "' </dev/null"
+    local status = os.execute(zip_cmd)
+    os.remove(zipPath)
+    -- LuaJIT returns 0 (5.1 style) or true (5.2 compat) on success
+    if status == 0 or status == true then
+        if not file_exists(targetPath) then
+            return nil, "Unzipped, but expected file is missing: " .. targetPath
+        end
         return targetPath
     else
         return nil, "Unzipping failed"
     end
-
-    local remove_result = os.remove(zipPath)
 end
 
 function API.getWebDAVHeaders()
