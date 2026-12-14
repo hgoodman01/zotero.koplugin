@@ -22,7 +22,7 @@ This addon for [KOReader](https://github.com/koreader/koreader) allows you to vi
 * Long-press an item for details, download for offline, or remove the download
   (highlights are kept); long-press a collection to download all of it
 * PDF and EPUB, uploaded or saved from the web; WebDAV or Zotero storage
-* PDFs open in KOReader's reflow mode (with two-column detection) the first
+* Optional (off by default): open PDFs in KOReader's reflow mode (with two-column detection) the first
   time. Turn it off for one book in the reader or by long-pressing the item;
   turn the default off in Settings
 * Read and highlight with KOReader as usual; highlights live in the usual

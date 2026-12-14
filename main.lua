@@ -64,7 +64,7 @@ end
 -- (1 = on) alongside kopt_max_columns. Set on first open only, so a choice
 -- made later in the reader (e.g. reflow off for a scanned book) sticks.
 local function reflowEnabledByDefault()
-    return ZoteroAPI.getSettings():nilOrTrue("reflow_pdfs")
+    return ZoteroAPI.getSettings():isTrue("reflow_pdfs")
 end
 
 local function getBookReflow(path)
@@ -607,7 +607,7 @@ function Plugin:addToMainMenu(menu_items)
                         help_text = _("Turns on KOReader's reflow (with two-column detection) the first time a Zotero PDF is opened. You can still turn it off for a single book in the reader or by long-pressing the item."),
                         checked_func = function() return reflowEnabledByDefault() end,
                         callback = function()
-                            ZoteroAPI.getSettings():flipNilOrTrue("reflow_pdfs")
+                            ZoteroAPI.getSettings():toggle("reflow_pdfs")
                             ZoteroAPI.getSettings():flush()
                         end,
                     },
@@ -701,8 +701,8 @@ function Plugin:showQuickSettings()
             item((ZoteroAPI.getWebDAVEnabled() and "✓ " or "") .. _("Use WebDAV storage"), function()
                 ZoteroAPI.toggleWebDAVEnabled(); ZoteroAPI.saveModifiedItems()
             end),
-            item((ZoteroAPI.getSettings():nilOrTrue("reflow_pdfs") and "✓ " or "") .. _("Reflow PDFs when first opened"), function()
-                ZoteroAPI.getSettings():flipNilOrTrue("reflow_pdfs"); ZoteroAPI.getSettings():flush()
+            item((ZoteroAPI.getSettings():isTrue("reflow_pdfs") and "✓ " or "") .. _("Reflow PDFs when first opened"), function()
+                ZoteroAPI.getSettings():toggle("reflow_pdfs"); ZoteroAPI.getSettings():flush()
             end),
             item(_("Items per page"), function() self:setItemsPerPage() end),
             {{ text = _("Close"), callback = function() UIManager:close(dialog) end }},
