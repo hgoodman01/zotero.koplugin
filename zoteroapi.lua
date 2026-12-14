@@ -616,6 +616,11 @@ function API.downloadWebDAV(key, targetDir, targetPath)
 
     if c ~= 200 then
         os.remove(zipPath)
+        if c == 401 or c == 403 then
+            return nil, "WebDAV login rejected (" .. c .. "). Re-enter the username and password in Zotero > Settings > Configure WebDAV account."
+        elseif c == 404 then
+            return nil, "File not found on the WebDAV server (404). Let Zotero on the Mac finish syncing files, then try again."
+        end
         return nil, "Download failed: " .. tostring(c)
     end
 
@@ -637,8 +642,9 @@ function API.downloadWebDAV(key, targetDir, targetPath)
 end
 
 function API.getWebDAVHeaders()
-    local user = API.getWebDAVUser() or ""
-    local pass = API.getWebDAVPassword() or ""
+    -- trim stray spaces from on-screen keyboard entry
+    local user = (API.getWebDAVUser() or ""):match("^%s*(.-)%s*$")
+    local pass = (API.getWebDAVPassword() or ""):match("^%s*(.-)%s*$")
 
     return {
         ["Authorization"] = "Basic " .. sha2.bin_to_base64(user .. ":" .. pass)
