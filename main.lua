@@ -202,6 +202,10 @@ function ZoteroBrowser:buildRows(view)
             mandatory = lastSyncText(),
             row_kind = "sync", row_id = "x:sync", dim = true,
         })
+        table.insert(rows, {
+            text = _("Zotero settings"),
+            row_kind = "settings", row_id = "x:settings", dim = true,
+        })
         return rows
     end
 
@@ -287,6 +291,8 @@ function ZoteroBrowser:onMenuSelect(item)
         self.plugin:onZoteroSyncAction()
     elseif kind == "sort" then
         self:showSortDialog()
+    elseif kind == "settings" then
+        self.plugin:showQuickSettings()
     end
     return true
 end
@@ -669,6 +675,40 @@ function Plugin:addToMainMenu(menu_items)
             },
         },
     }
+end
+
+-- The same account and WebDAV settings as the main menu, reachable from the tab.
+function Plugin:showQuickSettings()
+    local dialog
+    local function item(text, fn)
+        return {{ text = text, callback = function() UIManager:close(dialog); fn() end }}
+    end
+    dialog = ButtonDialog:new{
+        title = _("Zotero settings") .. "\n" .. _("More in the top menu: magnifying glass tab > Zotero"),
+        buttons = {
+            item(_("Configure WebDAV account"), function() self:setWebdavAccount() end),
+            item(_("Check WebDAV connection"), function()
+                whenOnline(function()
+                    local result = ZoteroAPI.checkWebDAV()
+                    if result == nil then
+                        notify(_("Success, WebDAV works!"), "check")
+                    else
+                        notify(_("WebDAV could not connect: ") .. result, "notice-warning", 5)
+                    end
+                end)
+            end),
+            item(_("Configure Zotero account"), function() self:setAccount() end),
+            item((ZoteroAPI.getWebDAVEnabled() and "✓ " or "") .. _("Use WebDAV storage"), function()
+                ZoteroAPI.toggleWebDAVEnabled(); ZoteroAPI.saveModifiedItems()
+            end),
+            item((ZoteroAPI.getSettings():nilOrTrue("reflow_pdfs") and "✓ " or "") .. _("Reflow PDFs when first opened"), function()
+                ZoteroAPI.getSettings():flipNilOrTrue("reflow_pdfs"); ZoteroAPI.getSettings():flush()
+            end),
+            item(_("Items per page"), function() self:setItemsPerPage() end),
+            {{ text = _("Close"), callback = function() UIManager:close(dialog) end }},
+        },
+    }
+    UIManager:show(dialog)
 end
 
 function Plugin:hiddenCollectionsMenu()
